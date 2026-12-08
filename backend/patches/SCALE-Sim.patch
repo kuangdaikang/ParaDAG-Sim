@@ -1,0 +1,36 @@
+diff --git a/scalesim/scale_sim.py b/scalesim/scale_sim.py
+index 245ac9c2f5a63ed35c126570230a650732df2195..7357b4c4f6425920205a56bdca02938a2e450416 100644
+--- a/scalesim/scale_sim.py
++++ b/scalesim/scale_sim.py
+@@ -102,7 +102,8 @@
+ 
+         # Parse the topology
+         self.topo.load_arrays(topofile=self.topology_file, mnk_inputs=self.read_gemm_inputs)
+-        self.layout.load_arrays(layoutfile=self.layout_file, mnk_inputs=self.read_gemm_inputs)
++        if self.layout_file:
++            self.layout.load_arrays(layoutfile=self.layout_file, mnk_inputs=self.read_gemm_inputs)
+ 
+         #num_layers = self.topo.get_num_layers()
+         #self.config.scale_memory_maps(num_layers=num_layers)
+diff --git a/scalesim/memory/double_buffered_scratchpad_mem.py b/scalesim/memory/double_buffered_scratchpad_mem.py
+index aad8f291595d84b2620590b750c353fec8fab6b5..fab49ff53503f77c0c320d21af3901792dfc5801 100644
+--- a/scalesim/memory/double_buffered_scratchpad_mem.py
++++ b/scalesim/memory/double_buffered_scratchpad_mem.py
+@@ -276,7 +276,7 @@
+             ofmap_serviced_cycles += [ofmap_cycle_out[0]]
+             ofmap_stalls = ofmap_cycle_out[0] - cycle_arr[0]
+ 
+-            self.stall_cycles += int(max(ifmap_stalls[0], filter_stalls[0], ofmap_stalls[0]))
++            self.stall_cycles += int(np.max([ifmap_stalls[0], filter_stalls[0], ofmap_stalls[0]]))
+             #self.stall_cycles += ifmap_stalls[0] + filter_stalls[0] + ofmap_stalls[0]
+ 
+         if self.estimate_bandwidth_mode:
+@@ -304,7 +304,7 @@
+                                                  axis=1)
+         #self.total_cycles = int(ofmap_serviced_cycles[-1][0])
+         ## Probable fault in sanity check
+-        self.total_cycles = int(max(ofmap_serviced_cycles))
++        self.total_cycles = int(np.max(ofmap_serviced_cycles))
+ 
+         # END of serving demands from memory
+         self.traces_valid = True

@@ -1,0 +1,47 @@
+diff --git a/src/cuda-sim/ptxinfo.l b/src/cuda-sim/ptxinfo.l
+index 51371e321900e3a767ef104edae524c213279819..c0c502e3bb2ecb95c5ef53d55350b136136a2eca 100644
+--- a/src/cuda-sim/ptxinfo.l
++++ b/src/cuda-sim/ptxinfo.l
+@@ -52,11 +52,13 @@
+ 
+ %%
+ "ptxas info    : Function properties for"[^\n]*\n[^\n]*
++"ptxas info    : Compile time ="[^\n]* TC;
+ "warning"[^\n]* TC; return WARNING;
+ "ptxas"	TC; 	return HEADER;
+ "info"	TC; 	return INFO;
+ "Compiling entry function"	TC; return FUNC;
+ "Used"		TC; return USED;
++"used"		TC; return USED;
+ "registers"	TC; return REGS;
+ "bytes"		TC; return BYTES;
+ "lmem"		TC; return LMEM;
+@@ -66,6 +68,7 @@
+ "line"		TC; return LINE;
+ "for"		TC; return FOR;
+ "textures"	TC; return TEXTURES;
++"barriers"	TC; return BARRIERS;
+ "error   : Duplicate definition of"	TC; return DUPLICATE;
+ "function"	TC; yylval->string_value = strdup(yytext); return FUNCTION;
+ "variable"	TC; yylval->string_value = strdup(yytext); return VARIABLE;
+diff --git a/src/cuda-sim/ptxinfo.y b/src/cuda-sim/ptxinfo.y
+index b30395834ecb4a70b11ada0265d672745963e60b..419f1ba6329c45caf63ad4d04d54c62f0feb02e6 100644
+--- a/src/cuda-sim/ptxinfo.y
++++ b/src/cuda-sim/ptxinfo.y
+@@ -66,6 +66,7 @@
+ %token <string_value> WARNING
+ %token FOR
+ %token TEXTURES
++%token BARRIERS
+ %token DUPLICATE
+ %token <string_value> FUNCTION
+ %token <string_value> VARIABLE
+@@ -128,6 +129,8 @@
+ 	| INT_OPERAND BYTES CMEM { ptxinfo_cmem($1,0); }
+ 	| INT_OPERAND REGS { ptxinfo_regs($1); }
+ 	| INT_OPERAND TEXTURES {}
++	| USED INT_OPERAND BARRIERS {}
++	| INT_OPERAND BYTES IDENTIFIER IDENTIFIER IDENTIFIER {} /* cumulative stack size (CUDA 12+) */
+ 	;
+ 
+ tuple: INT_OPERAND PLUS INT_OPERAND BYTES { g_declared=$1; g_system=$3; }

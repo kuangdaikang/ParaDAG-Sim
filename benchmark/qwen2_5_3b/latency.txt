@@ -1,0 +1,22 @@
+python3 run_qwen_latency.py
+Special tokens have been added in the vocabulary, make sure the associated word embeddings are fine-tuned or trained.
+stage_id=qwen2_5_0_5b_trt
+sim_scope=end_to_end_full_algorithm
+engine=model/model.engine
+tokenizer=model
+runs=20
+warmup=3
+generated_tokens_last_run=1
+profile_max_past_len=1023
+profile_max_attention_len=1024
+tokenize_avg_ms=0.221
+generate_avg_ms=239.570
+decode_avg_ms=0.121
+full_latency_avg_ms=239.911
+full_latency_p50_ms=241.240
+full_latency_p90_ms=245.137
+full_latency_p99_ms=247.641
+full_latency_min_ms=231.261
+full_latency_max_ms=247.956
+tokens_per_sec_avg=4.176
+tokens_per_sec_p50=4.151

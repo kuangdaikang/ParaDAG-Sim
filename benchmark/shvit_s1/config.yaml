@@ -1,0 +1,134 @@
+name: shvit_s1
+
+
+interconnect:
+  mode: popnet
+  noc_freq_ghz: 3.0
+  topology_file: ../../backend/popnet_chiplet/test/mesh_orin.gv
+  ary_number: 4
+  cube_number: 1
+  routing: graph
+  flit_size_F: 32
+  virtual_channels: 3
+  buffer_size: 12
+  outbuffer_size: 12
+  link_length: 1000
+  sim_length: 2000000000
+  chiplet_1: [0]
+  chiplet_2: [2]
+
+power_model:
+  cpu:
+    num_cores: 12
+    cpu_clock: 2.2GHz
+    cpu_type: orin
+    retire_width: 4.0
+    mem_bw_peak_gbps: 1638.4
+    coeff_compute_mw: 104828.96050664641
+    coeff_mem_mw: 15445.021614900143
+    coeff_miss_mw: 4216.699399894723
+    coeff_ctrl_mw: 2007.887929589806
+  gpu:
+    dram_bw_peak_gbps: 1638.4
+    coeff_compute_mw: 21578.970839267477
+    coeff_dram_mw: 49052.74824361244
+    coeff_miss_mw: 499.75067136148331
+    coeff_launch_mw: 8088776.206566815
+  generic:
+    coeff_util_mw: 9000
+  interconnect:
+    default_epb_pj: 11.285750104651065
+    txrx_overhead_nj: 14926.673653170395
+    hop_energy_scale: 0.05
+
+
+chiplets:
+  - {id: 1, type: cpu, name: "arm_a78"}
+  - {id: 2, type: gpu, name: "ampere_gpu"}
+
+stages:
+  # CPU Stage 1: build_input_tensor() image preprocessing and tensor packing.
+  - id: cpu_preprocess
+    index: 1
+    chiplet: 1
+    src: cpu/1.cpp
+    transfer_bytes: 0
+    depends_on: []
+
+  # CPU Stage 2: runner.infer() CPU-side setup before GPU kernels.
+  - id: cpu_infer_host_setup
+    index: 2
+    chiplet: 1
+    src: cpu/2.cpp
+    # H2D input tensor: 1 * 3 * 224 * 224 * fp16.
+    transfer_bytes: 301056
+    depends_on: [cpu_preprocess]
+
+  # GPU Stage 1/6: stem + patch embedding + early downsample (high spatial compute).
+  - id: gpu_stem_embed
+    index: 3
+    chiplet: 2
+    gpu_binary: build/gpu_stem_embed_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_stem_embed"
+    transfer_bytes: 0
+    depends_on: [cpu_infer_host_setup]
+
+  # GPU Stage 2/6: backbone stage-A prefix blocks.
+  - id: gpu_backbone_stage_a0
+    index: 4
+    chiplet: 2
+    gpu_binary: build/gpu_backbone_stage_a0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_backbone_stage_a0"
+    transfer_bytes: 0
+    depends_on: [gpu_stem_embed]
+
+  # GPU Stage 3/6: backbone stage-A suffix blocks (skip kernel 38 deadlock point).
+  - id: gpu_backbone_stage_a1
+    index: 5
+    chiplet: 2
+    gpu_binary: build/gpu_backbone_stage_a1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_backbone_stage_a1"
+    transfer_bytes: 0
+    depends_on: [gpu_backbone_stage_a0]
+
+  # GPU Stage 4/6: backbone stage-B transition + first block group.
+  - id: gpu_backbone_stage_b0
+    index: 6
+    chiplet: 2
+    gpu_binary: build/gpu_backbone_stage_b0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_backbone_stage_b0"
+    transfer_bytes: 0
+    depends_on: [gpu_backbone_stage_a1]
+
+  # GPU Stage 5/6: backbone stage-B remaining repeated blocks.
+  - id: gpu_backbone_stage_b1
+    index: 7
+    chiplet: 2
+    gpu_binary: build/gpu_backbone_stage_b1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_backbone_stage_b1"
+    transfer_bytes: 0
+    depends_on: [gpu_backbone_stage_b0]
+
+  # GPU Stage 6/6: global pooling and classifier head.
+  - id: gpu_head
+    index: 8
+    chiplet: 2
+    gpu_binary: build/gpu_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_head"
+    # D2H classification logits: 1 * 1000 * fp32.
+    transfer_bytes: 4000
+    depends_on: [gpu_backbone_stage_b1]
+
+  # CPU Stage 3: script postprocess, reshape output and run top-1 argmax.
+  - id: cpu_postprocess
+    index: 9
+    chiplet: 1
+    src: cpu/3.cpp
+    transfer_bytes: 0
+    depends_on: [gpu_head]

@@ -1,0 +1,31 @@
+// Realistic Qwen2 GPU stage for GPGPU-Sim.
+// Mirrors TensorRT infer_step operator mix from benchmark_orin (embedding / decoder / LM head).
+#include "qwen2_kernels.cuh"
+
+int main() {
+    const qwen2::ModelConfig cfg = {
+        2048,
+        11008,
+        16,
+        2,
+        128,
+        151936,
+        36,
+        1e-06f,
+    };
+    const qwen2::StagePlan plan = {
+        "gpu_decode_bootstrap",
+        qwen2::StageKind::kBootstrap,
+        qwen2::Phase::kDecode,
+        0,
+        0,
+        3,
+        2,
+        1001,
+        2,
+        1,
+    };
+    qwen2::run_stage(cfg, plan);
+    std::printf("stage_id=%s\n", plan.stage_id);
+    return 0;
+}

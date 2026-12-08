@@ -1,0 +1,6 @@
+=== Orin Dynamic Power Summary ===
+timestamp=2026-05-07 01:51:25
+dynamic_total_avg_mw=5625.11
+dynamic_total_source=sum_of_rails:VDD_GPU_SOC,VDD_CPU_CV
+idle_samples=1152
+task_samples=1380

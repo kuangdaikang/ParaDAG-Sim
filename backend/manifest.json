@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-08",
+  "containers": {
+    "paradag": "dafa1307cc37",
+    "legosim_baseline_only": "21b86405f742"
+  },
+  "backends": [
+    {
+      "backend": "gem5",
+      "copied_from": "/rshome/daikang.kuang/chiplet_project/gem5",
+      "source_commit": "7a2b0e413d06c5ce7097104abef3b1d9eaabca91",
+      "source_status": "?? configs/example/arm/orin_start_se.py\n?? configs/example/riscv/\n",
+      "repository_url": "https://github.com/gem5/gem5.git",
+      "patch": "patches/gem5.patch"
+    },
+    {
+      "backend": "gpgpu-sim_distribution",
+      "copied_from": "/rshome/daikang.kuang/chiplet_project/gpgpu-sim_distribution",
+      "source_commit": "a4ce3feac901c97a4b4601f679e43cf3589c79de",
+      "source_status": " M src/cuda-sim/ptxinfo.l\n M src/cuda-sim/ptxinfo.y\n",
+      "repository_url": "https://github.com/gpgpu-sim/gpgpu-sim_distribution.git",
+      "patch": "patches/gpgpu-sim_distribution.patch"
+    },
+    {
+      "backend": "SCALE-Sim",
+      "copied_from": "/rshome/daikang.kuang/chiplet_project/SCALE-Sim",
+      "source_commit": "9f98c4371055a54c75209c2e02b640b897550532",
+      "source_status": " M scalesim/memory/double_buffered_scratchpad_mem.py\n?? .fidelsim-ramulator/\n",
+      "repository_url": "https://github.com/scalesim-project/SCALE-Sim.git",
+      "patch": "patches/SCALE-Sim.patch"
+    },
+    {
+      "backend": "popnet_chiplet",
+      "copied_from": "/rshome/daikang.kuang/chiplet_project/popnet_chiplet",
+      "source_commit": "b81012b35a704be9e3a0e6a2e1e7b74a2c8a1c88",
+      "source_status": "",
+      "repository_url": "https://github.com/baikeina/popnet_chiplet.git",
+      "patch": "patches/popnet_chiplet.patch"
+    }
+  ],
+  "excluded": "VCS history, object caches, redundant static archives; unused legacy GPU, second build trees, and Sniper/Pin/Python2 runtime removed.",
+  "local_changes": [
+    "Relative first-party bridge/config/Makefile and CUDA links",
+    "SCALE-Sim skips absent optional layout",
+    "All ParaDAG comparison workloads use the shared GPGPU-Sim / CUDA 12.8 and PopNet in dafa1307cc37"
+  ],
+  "directory_independence": {
+    "date": "2026-11-25",
+    "runtime_models": "All simulator paths resolve within ParaDAG-Sim/backend. LEGOSim retains independent files under LEGOSIM_MICRO.",
+    "copied_from_is_provenance_only": true,
+    "benchmark_dependencies": {
+      "json": "benchmark/legosim_mlp/third_party/json",
+      "libtorch": "benchmark/legosim_transformer/third_party/libtorch"
+    },
+    "removed_external_directories": [
+      "gem5",
+      "gpgpu-sim_distribution",
+      "gpgpu-sim-accel-2.0",
+      "popnet_chiplet",
+      "SCALE-Sim",
+      "snipersim"
+    ],
+    "verification_directory": "outputs/backend-independence",
+    "external_directories_deleted": true,
+    "benchmark_dependencies_independent": true,
+    "post_deletion_integration": "passed: gem5/GPGPU-Sim/SCALE-Sim/PopNet",
+    "verification_file": "outputs/backend-independence/verification.json"
+  },
+  "sniper_removal": {
+    "benchmark_inputs_changed": false,
+    "cpu_backend": "gem5",
+    "verification": "outputs/sniper-removal/verification.json",
+    "integration": "passed: gem5/GPGPU-Sim/SCALE-Sim/PopNet",
+    "python2_runtime_removed": true
+  },
+  "organization": {
+    "type": "upstream-submodules-with-local-patches",
+    "setup": [
+      "git submodule update --init --depth 1 --jobs 4",
+      "python3 scripts/apply_backend_patches.py"
+    ],
+    "optional_nested_submodules_required": false,
+    "existing_build_products_preserved": true
+  }
+}

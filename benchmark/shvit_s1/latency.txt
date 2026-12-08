@@ -1,0 +1,22 @@
+python3 run_shvit_s1_latency.py
+stage_id=shvit_s1_trt
+sim_scope=end_to_end_full_algorithm
+engine=model/model.engine
+input_tensor=input
+input_shape=(1, 3, 224, 224)
+image=model/test.jpg
+input_npy=N/A
+runs=50
+warmup=5
+top1_last_run=92
+preprocess_avg_ms=1.281
+infer_avg_ms=2.217
+postprocess_avg_ms=0.021
+full_latency_avg_ms=3.518
+full_latency_p50_ms=3.444
+full_latency_p90_ms=3.730
+full_latency_p99_ms=3.749
+full_latency_min_ms=3.387
+full_latency_max_ms=3.749
+fps_avg=284.662
+fps_p50=290.362

@@ -1,0 +1,175 @@
+name: qwen2_5_0_5b
+
+
+interconnect:
+  mode: popnet
+  noc_freq_ghz: 3.0
+  topology_file: ../../backend/popnet_chiplet/test/mesh_orin.gv
+  ary_number: 4
+  cube_number: 1
+  routing: graph
+  flit_size_F: 32
+  virtual_channels: 3
+  buffer_size: 12
+  outbuffer_size: 12
+  link_length: 1000
+  sim_length: 3000000
+  chiplet_1: [0]
+  chiplet_2: [2]
+
+power_model:
+  cpu:
+    num_cores: 12
+    cpu_clock: 2.2GHz
+    cpu_type: orin
+    retire_width: 4.0
+    mem_bw_peak_gbps: 1638.4
+    coeff_compute_mw: 104828.96050664641
+    coeff_mem_mw: 15445.021614900143
+    coeff_miss_mw: 4216.699399894723
+    coeff_ctrl_mw: 2007.887929589806
+  gpu:
+    dram_bw_peak_gbps: 1638.4
+    coeff_compute_mw: 21578.970839267477
+    coeff_dram_mw: 49052.74824361244
+    coeff_miss_mw: 499.75067136148331
+    coeff_launch_mw: 8088776.206566815
+  generic:
+    coeff_util_mw: 9000
+  interconnect:
+    default_epb_pj: 11.285750104651065
+    txrx_overhead_nj: 14926.673653170395
+    hop_energy_scale: 0.05
+
+chiplets:
+  - {id: 1, type: cpu, name: "arm_a78"}
+  - {id: 2, type: gpu, name: "ampere_gpu"}
+
+stages:
+  # I/O: deployment prompt_len=1024, scaled x0.22 for ~2-3% xfer share;
+  # GPU kernels still use shortened seq for GPGPU-Sim tractability.
+  - id: cpu_prompt_tokenize
+    index: 1
+    chiplet: 1
+    src: cpu/1.cpp
+    transfer_bytes: 0
+    depends_on: []
+
+  - id: cpu_prefill_host_setup
+    index: 2
+    chiplet: 1
+    src: cpu/2.cpp
+    # H2D: int64 control (1024 tokens) + fp16 past KV at past_len=1.
+    transfer_bytes: 8110
+    depends_on: [cpu_prompt_tokenize]
+
+  # Prefill GPU: fully parallel after cpu_prefill_host_setup.
+
+  - id: gpu_prefill_bootstrap
+    index: 3
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_bootstrap"
+    transfer_bytes: 0
+    depends_on: [cpu_prefill_host_setup]
+
+  - id: gpu_prefill_decoder_g0
+    index: 4
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [cpu_prefill_host_setup]
+
+  - id: gpu_prefill_decoder_g1
+    index: 5
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [cpu_prefill_host_setup]
+
+  - id: gpu_prefill_decoder_g2
+    index: 6
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [cpu_prefill_host_setup]
+
+  - id: gpu_prefill_logits_tail
+    index: 7
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_logits_tail_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_logits_tail"
+    # D2H: fp16 logits + fp16 KV at prompt_len=1024 (scaled).
+    transfer_bytes: 2835092
+    depends_on: [cpu_prefill_host_setup]
+
+  - id: cpu_decode_control
+    index: 8
+    chiplet: 1
+    src: cpu/3.cpp
+    # H2D: sampled token/mask + fp16 KV at past_len=1024 (scaled).
+    transfer_bytes: 2770050
+    depends_on: [gpu_prefill_bootstrap, gpu_prefill_decoder_g0, gpu_prefill_decoder_g1, gpu_prefill_decoder_g2, gpu_prefill_logits_tail]
+
+  # Decode GPU: fully parallel after cpu_decode_control.
+
+  - id: gpu_decode_bootstrap
+    index: 9
+    chiplet: 2
+    gpu_binary: build/gpu_decode_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode_bootstrap"
+    transfer_bytes: 0
+    depends_on: [cpu_decode_control]
+
+  - id: gpu_decode_decoder_g0
+    index: 10
+    chiplet: 2
+    gpu_binary: build/gpu_decode_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [cpu_decode_control]
+
+  - id: gpu_decode_decoder_g1
+    index: 11
+    chiplet: 2
+    gpu_binary: build/gpu_decode_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [cpu_decode_control]
+
+  - id: gpu_decode_decoder_g2
+    index: 12
+    chiplet: 2
+    gpu_binary: build/gpu_decode_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [cpu_decode_control]
+
+  - id: gpu_decode_logits_tail
+    index: 13
+    chiplet: 2
+    gpu_binary: build/gpu_decode_logits_tail_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode_logits_tail"
+    transfer_bytes: 2837796
+    # D2H: fp16 logits + fp16 KV at seq_len=1025 (scaled).
+    depends_on: [cpu_decode_control]
+
+  - id: cpu_detokenize
+    index: 14
+    chiplet: 1
+    src: cpu/4.cpp
+    transfer_bytes: 0
+    depends_on: [gpu_decode_bootstrap, gpu_decode_decoder_g0, gpu_decode_decoder_g1, gpu_decode_decoder_g2, gpu_decode_logits_tail]

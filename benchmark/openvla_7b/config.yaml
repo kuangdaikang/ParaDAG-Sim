@@ -1,0 +1,557 @@
+name: openvla_7b
+
+# GPU kernels use shortened I/O for tractable GPGPU-Sim (model dims unchanged):
+#   sim prefill_seq_len=4, sim image=28x28, decode_steps=7
+# Interconnect transfer_bytes use deployment I/O: image=224, prefill_seq=512
+
+interconnect:
+  mode: popnet
+  noc_freq_ghz: 3.0
+  topology_file: ../../backend/popnet_chiplet/test/mesh_orin.gv
+  ary_number: 4
+  cube_number: 1
+  routing: graph
+  flit_size_F: 32
+  virtual_channels: 3
+  buffer_size: 12
+  outbuffer_size: 12
+  link_length: 1000
+  sim_length: 5000000
+  chiplet_1: [0]
+  chiplet_2: [2]
+
+power_model:
+  cpu:
+    num_cores: 12
+    cpu_clock: 2.2GHz
+    cpu_type: orin
+    retire_width: 4.0
+    mem_bw_peak_gbps: 1638.4
+    coeff_compute_mw: 104828.96050664641
+    coeff_mem_mw: 15445.021614900143
+    coeff_miss_mw: 4216.699399894723
+    coeff_ctrl_mw: 2007.887929589806
+  gpu:
+    dram_bw_peak_gbps: 1638.4
+    coeff_compute_mw: 21578.970839267477
+    coeff_dram_mw: 44052.74824361244
+    coeff_miss_mw: 499.75067136148331
+    coeff_launch_mw: 8088776.206566815
+  generic:
+    coeff_util_mw: 9000
+  interconnect:
+    default_epb_pj: 11.285750104651065
+    txrx_overhead_nj: 14926.673653170395
+    hop_energy_scale: 0.05
+
+chiplets:
+  - {id: 1, type: cpu, name: "arm_a78"}
+  - {id: 2, type: gpu, name: "ampere_gpu"}
+
+stages:
+  # Prefill: fully serial CPU then GPU chain.
+  - id: cpu_image_preprocess
+    index: 1
+    chiplet: 1
+    src: cpu/1.cpp
+    transfer_bytes: 0
+    depends_on: []
+
+  - id: cpu_prompt_tokenize
+    index: 2
+    chiplet: 1
+    src: cpu/2.cpp
+    transfer_bytes: 0
+    depends_on: [cpu_image_preprocess]
+
+  - id: cpu_prefill_host_setup
+    index: 3
+    chiplet: 1
+    src: cpu/3.cpp
+    transfer_bytes: 13258
+    depends_on: [cpu_prompt_tokenize]
+
+  - id: gpu_prefill_vision_dinov2
+    index: 4
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_vision_dinov2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_vision_dinov2"
+    transfer_bytes: 0
+    depends_on: [cpu_prefill_host_setup]
+
+  - id: gpu_prefill_vision_siglip
+    index: 5
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_vision_siglip_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_vision_siglip"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_vision_dinov2]
+
+  - id: gpu_prefill_projector_fusion
+    index: 6
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_projector_fusion_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_projector_fusion"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_vision_siglip]
+
+  - id: gpu_prefill_decoder_g0
+    index: 7
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_projector_fusion]
+
+  - id: gpu_prefill_decoder_g1
+    index: 8
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_decoder_g0]
+
+  - id: gpu_prefill_decoder_g2
+    index: 9
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_decoder_g1]
+
+  - id: gpu_prefill_decoder_g3
+    index: 10
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_decoder_g3_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_decoder_g3"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_decoder_g2]
+
+  - id: gpu_prefill_lm_head
+    index: 11
+    chiplet: 2
+    gpu_binary: build/gpu_prefill_lm_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_prefill_lm_head"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_decoder_g3]
+
+  # Decode step 1 (after all stages in previous major step)
+
+  - id: gpu_decode1_bootstrap
+    index: 12
+    chiplet: 2
+    gpu_binary: build/gpu_decode1_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode1_bootstrap"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_vision_dinov2, gpu_prefill_vision_siglip, gpu_prefill_projector_fusion, gpu_prefill_decoder_g0, gpu_prefill_decoder_g1, gpu_prefill_decoder_g2, gpu_prefill_decoder_g3, gpu_prefill_lm_head]
+
+  - id: gpu_decode1_decoder_g0
+    index: 13
+    chiplet: 2
+    gpu_binary: build/gpu_decode1_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode1_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_vision_dinov2, gpu_prefill_vision_siglip, gpu_prefill_projector_fusion, gpu_prefill_decoder_g0, gpu_prefill_decoder_g1, gpu_prefill_decoder_g2, gpu_prefill_decoder_g3, gpu_prefill_lm_head]
+
+  - id: gpu_decode1_decoder_g1
+    index: 14
+    chiplet: 2
+    gpu_binary: build/gpu_decode1_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode1_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_vision_dinov2, gpu_prefill_vision_siglip, gpu_prefill_projector_fusion, gpu_prefill_decoder_g0, gpu_prefill_decoder_g1, gpu_prefill_decoder_g2, gpu_prefill_decoder_g3, gpu_prefill_lm_head]
+
+  - id: gpu_decode1_decoder_g2
+    index: 15
+    chiplet: 2
+    gpu_binary: build/gpu_decode1_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode1_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_vision_dinov2, gpu_prefill_vision_siglip, gpu_prefill_projector_fusion, gpu_prefill_decoder_g0, gpu_prefill_decoder_g1, gpu_prefill_decoder_g2, gpu_prefill_decoder_g3, gpu_prefill_lm_head]
+
+  - id: gpu_decode1_decoder_g3
+    index: 16
+    chiplet: 2
+    gpu_binary: build/gpu_decode1_decoder_g3_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode1_decoder_g3"
+    transfer_bytes: 0
+    depends_on: [gpu_prefill_vision_dinov2, gpu_prefill_vision_siglip, gpu_prefill_projector_fusion, gpu_prefill_decoder_g0, gpu_prefill_decoder_g1, gpu_prefill_decoder_g2, gpu_prefill_decoder_g3, gpu_prefill_lm_head]
+
+  # Final D2H: generated_ids for processor.decode, 8 int64 tokens.
+
+  - id: gpu_decode1_lm_head
+    index: 17
+    chiplet: 2
+    gpu_binary: build/gpu_decode1_lm_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode1_lm_head"
+    transfer_bytes: 3
+    depends_on: [gpu_prefill_vision_dinov2, gpu_prefill_vision_siglip, gpu_prefill_projector_fusion, gpu_prefill_decoder_g0, gpu_prefill_decoder_g1, gpu_prefill_decoder_g2, gpu_prefill_decoder_g3, gpu_prefill_lm_head]
+
+  # Decode step 2 (after all stages in previous major step)
+
+  - id: gpu_decode2_bootstrap
+    index: 18
+    chiplet: 2
+    gpu_binary: build/gpu_decode2_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode2_bootstrap"
+    transfer_bytes: 0
+    depends_on: [gpu_decode1_bootstrap, gpu_decode1_decoder_g0, gpu_decode1_decoder_g1, gpu_decode1_decoder_g2, gpu_decode1_decoder_g3, gpu_decode1_lm_head]
+
+  - id: gpu_decode2_decoder_g0
+    index: 19
+    chiplet: 2
+    gpu_binary: build/gpu_decode2_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode2_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [gpu_decode1_bootstrap, gpu_decode1_decoder_g0, gpu_decode1_decoder_g1, gpu_decode1_decoder_g2, gpu_decode1_decoder_g3, gpu_decode1_lm_head]
+
+  - id: gpu_decode2_decoder_g1
+    index: 20
+    chiplet: 2
+    gpu_binary: build/gpu_decode2_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode2_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [gpu_decode1_bootstrap, gpu_decode1_decoder_g0, gpu_decode1_decoder_g1, gpu_decode1_decoder_g2, gpu_decode1_decoder_g3, gpu_decode1_lm_head]
+
+  - id: gpu_decode2_decoder_g2
+    index: 21
+    chiplet: 2
+    gpu_binary: build/gpu_decode2_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode2_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [gpu_decode1_bootstrap, gpu_decode1_decoder_g0, gpu_decode1_decoder_g1, gpu_decode1_decoder_g2, gpu_decode1_decoder_g3, gpu_decode1_lm_head]
+
+  - id: gpu_decode2_decoder_g3
+    index: 22
+    chiplet: 2
+    gpu_binary: build/gpu_decode2_decoder_g3_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode2_decoder_g3"
+    transfer_bytes: 0
+    depends_on: [gpu_decode1_bootstrap, gpu_decode1_decoder_g0, gpu_decode1_decoder_g1, gpu_decode1_decoder_g2, gpu_decode1_decoder_g3, gpu_decode1_lm_head]
+
+  # Final D2H: generated_ids for processor.decode, 8 int64 tokens.
+
+  - id: gpu_decode2_lm_head
+    index: 23
+    chiplet: 2
+    gpu_binary: build/gpu_decode2_lm_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode2_lm_head"
+    transfer_bytes: 3
+    depends_on: [gpu_decode1_bootstrap, gpu_decode1_decoder_g0, gpu_decode1_decoder_g1, gpu_decode1_decoder_g2, gpu_decode1_decoder_g3, gpu_decode1_lm_head]
+
+  # Decode step 3 (after all stages in previous major step)
+
+  - id: gpu_decode3_bootstrap
+    index: 24
+    chiplet: 2
+    gpu_binary: build/gpu_decode3_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode3_bootstrap"
+    transfer_bytes: 0
+    depends_on: [gpu_decode2_bootstrap, gpu_decode2_decoder_g0, gpu_decode2_decoder_g1, gpu_decode2_decoder_g2, gpu_decode2_decoder_g3, gpu_decode2_lm_head]
+
+  - id: gpu_decode3_decoder_g0
+    index: 25
+    chiplet: 2
+    gpu_binary: build/gpu_decode3_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode3_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [gpu_decode2_bootstrap, gpu_decode2_decoder_g0, gpu_decode2_decoder_g1, gpu_decode2_decoder_g2, gpu_decode2_decoder_g3, gpu_decode2_lm_head]
+
+  - id: gpu_decode3_decoder_g1
+    index: 26
+    chiplet: 2
+    gpu_binary: build/gpu_decode3_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode3_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [gpu_decode2_bootstrap, gpu_decode2_decoder_g0, gpu_decode2_decoder_g1, gpu_decode2_decoder_g2, gpu_decode2_decoder_g3, gpu_decode2_lm_head]
+
+  - id: gpu_decode3_decoder_g2
+    index: 27
+    chiplet: 2
+    gpu_binary: build/gpu_decode3_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode3_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [gpu_decode2_bootstrap, gpu_decode2_decoder_g0, gpu_decode2_decoder_g1, gpu_decode2_decoder_g2, gpu_decode2_decoder_g3, gpu_decode2_lm_head]
+
+  - id: gpu_decode3_decoder_g3
+    index: 28
+    chiplet: 2
+    gpu_binary: build/gpu_decode3_decoder_g3_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode3_decoder_g3"
+    transfer_bytes: 0
+    depends_on: [gpu_decode2_bootstrap, gpu_decode2_decoder_g0, gpu_decode2_decoder_g1, gpu_decode2_decoder_g2, gpu_decode2_decoder_g3, gpu_decode2_lm_head]
+
+  # Final D2H: generated_ids for processor.decode, 8 int64 tokens.
+
+  - id: gpu_decode3_lm_head
+    index: 29
+    chiplet: 2
+    gpu_binary: build/gpu_decode3_lm_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode3_lm_head"
+    transfer_bytes: 3
+    depends_on: [gpu_decode2_bootstrap, gpu_decode2_decoder_g0, gpu_decode2_decoder_g1, gpu_decode2_decoder_g2, gpu_decode2_decoder_g3, gpu_decode2_lm_head]
+
+  # Decode step 4 (after all stages in previous major step)
+
+  - id: gpu_decode4_bootstrap
+    index: 30
+    chiplet: 2
+    gpu_binary: build/gpu_decode4_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode4_bootstrap"
+    transfer_bytes: 0
+    depends_on: [gpu_decode3_bootstrap, gpu_decode3_decoder_g0, gpu_decode3_decoder_g1, gpu_decode3_decoder_g2, gpu_decode3_decoder_g3, gpu_decode3_lm_head]
+
+  - id: gpu_decode4_decoder_g0
+    index: 31
+    chiplet: 2
+    gpu_binary: build/gpu_decode4_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode4_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [gpu_decode3_bootstrap, gpu_decode3_decoder_g0, gpu_decode3_decoder_g1, gpu_decode3_decoder_g2, gpu_decode3_decoder_g3, gpu_decode3_lm_head]
+
+  - id: gpu_decode4_decoder_g1
+    index: 32
+    chiplet: 2
+    gpu_binary: build/gpu_decode4_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode4_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [gpu_decode3_bootstrap, gpu_decode3_decoder_g0, gpu_decode3_decoder_g1, gpu_decode3_decoder_g2, gpu_decode3_decoder_g3, gpu_decode3_lm_head]
+
+  - id: gpu_decode4_decoder_g2
+    index: 33
+    chiplet: 2
+    gpu_binary: build/gpu_decode4_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode4_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [gpu_decode3_bootstrap, gpu_decode3_decoder_g0, gpu_decode3_decoder_g1, gpu_decode3_decoder_g2, gpu_decode3_decoder_g3, gpu_decode3_lm_head]
+
+  - id: gpu_decode4_decoder_g3
+    index: 34
+    chiplet: 2
+    gpu_binary: build/gpu_decode4_decoder_g3_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode4_decoder_g3"
+    transfer_bytes: 0
+    depends_on: [gpu_decode3_bootstrap, gpu_decode3_decoder_g0, gpu_decode3_decoder_g1, gpu_decode3_decoder_g2, gpu_decode3_decoder_g3, gpu_decode3_lm_head]
+
+  # Final D2H: generated_ids for processor.decode, 8 int64 tokens.
+
+  - id: gpu_decode4_lm_head
+    index: 35
+    chiplet: 2
+    gpu_binary: build/gpu_decode4_lm_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode4_lm_head"
+    transfer_bytes: 3
+    depends_on: [gpu_decode3_bootstrap, gpu_decode3_decoder_g0, gpu_decode3_decoder_g1, gpu_decode3_decoder_g2, gpu_decode3_decoder_g3, gpu_decode3_lm_head]
+
+  # Decode step 5 (after all stages in previous major step)
+
+  - id: gpu_decode5_bootstrap
+    index: 36
+    chiplet: 2
+    gpu_binary: build/gpu_decode5_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode5_bootstrap"
+    transfer_bytes: 0
+    depends_on: [gpu_decode4_bootstrap, gpu_decode4_decoder_g0, gpu_decode4_decoder_g1, gpu_decode4_decoder_g2, gpu_decode4_decoder_g3, gpu_decode4_lm_head]
+
+  - id: gpu_decode5_decoder_g0
+    index: 37
+    chiplet: 2
+    gpu_binary: build/gpu_decode5_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode5_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [gpu_decode4_bootstrap, gpu_decode4_decoder_g0, gpu_decode4_decoder_g1, gpu_decode4_decoder_g2, gpu_decode4_decoder_g3, gpu_decode4_lm_head]
+
+  - id: gpu_decode5_decoder_g1
+    index: 38
+    chiplet: 2
+    gpu_binary: build/gpu_decode5_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode5_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [gpu_decode4_bootstrap, gpu_decode4_decoder_g0, gpu_decode4_decoder_g1, gpu_decode4_decoder_g2, gpu_decode4_decoder_g3, gpu_decode4_lm_head]
+
+  - id: gpu_decode5_decoder_g2
+    index: 39
+    chiplet: 2
+    gpu_binary: build/gpu_decode5_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode5_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [gpu_decode4_bootstrap, gpu_decode4_decoder_g0, gpu_decode4_decoder_g1, gpu_decode4_decoder_g2, gpu_decode4_decoder_g3, gpu_decode4_lm_head]
+
+  - id: gpu_decode5_decoder_g3
+    index: 40
+    chiplet: 2
+    gpu_binary: build/gpu_decode5_decoder_g3_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode5_decoder_g3"
+    transfer_bytes: 0
+    depends_on: [gpu_decode4_bootstrap, gpu_decode4_decoder_g0, gpu_decode4_decoder_g1, gpu_decode4_decoder_g2, gpu_decode4_decoder_g3, gpu_decode4_lm_head]
+
+  # Final D2H: generated_ids for processor.decode, 8 int64 tokens.
+
+  - id: gpu_decode5_lm_head
+    index: 41
+    chiplet: 2
+    gpu_binary: build/gpu_decode5_lm_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode5_lm_head"
+    transfer_bytes: 3
+    depends_on: [gpu_decode4_bootstrap, gpu_decode4_decoder_g0, gpu_decode4_decoder_g1, gpu_decode4_decoder_g2, gpu_decode4_decoder_g3, gpu_decode4_lm_head]
+
+  # Decode step 6 (after all stages in previous major step)
+
+  - id: gpu_decode6_bootstrap
+    index: 42
+    chiplet: 2
+    gpu_binary: build/gpu_decode6_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode6_bootstrap"
+    transfer_bytes: 0
+    depends_on: [gpu_decode5_bootstrap, gpu_decode5_decoder_g0, gpu_decode5_decoder_g1, gpu_decode5_decoder_g2, gpu_decode5_decoder_g3, gpu_decode5_lm_head]
+
+  - id: gpu_decode6_decoder_g0
+    index: 43
+    chiplet: 2
+    gpu_binary: build/gpu_decode6_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode6_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [gpu_decode5_bootstrap, gpu_decode5_decoder_g0, gpu_decode5_decoder_g1, gpu_decode5_decoder_g2, gpu_decode5_decoder_g3, gpu_decode5_lm_head]
+
+  - id: gpu_decode6_decoder_g1
+    index: 44
+    chiplet: 2
+    gpu_binary: build/gpu_decode6_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode6_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [gpu_decode5_bootstrap, gpu_decode5_decoder_g0, gpu_decode5_decoder_g1, gpu_decode5_decoder_g2, gpu_decode5_decoder_g3, gpu_decode5_lm_head]
+
+  - id: gpu_decode6_decoder_g2
+    index: 45
+    chiplet: 2
+    gpu_binary: build/gpu_decode6_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode6_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [gpu_decode5_bootstrap, gpu_decode5_decoder_g0, gpu_decode5_decoder_g1, gpu_decode5_decoder_g2, gpu_decode5_decoder_g3, gpu_decode5_lm_head]
+
+  - id: gpu_decode6_decoder_g3
+    index: 46
+    chiplet: 2
+    gpu_binary: build/gpu_decode6_decoder_g3_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode6_decoder_g3"
+    transfer_bytes: 0
+    depends_on: [gpu_decode5_bootstrap, gpu_decode5_decoder_g0, gpu_decode5_decoder_g1, gpu_decode5_decoder_g2, gpu_decode5_decoder_g3, gpu_decode5_lm_head]
+
+  # Final D2H: generated_ids for processor.decode, 8 int64 tokens.
+
+  - id: gpu_decode6_lm_head
+    index: 47
+    chiplet: 2
+    gpu_binary: build/gpu_decode6_lm_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode6_lm_head"
+    transfer_bytes: 3
+    depends_on: [gpu_decode5_bootstrap, gpu_decode5_decoder_g0, gpu_decode5_decoder_g1, gpu_decode5_decoder_g2, gpu_decode5_decoder_g3, gpu_decode5_lm_head]
+
+  # Decode step 7 (after all stages in previous major step)
+
+  - id: gpu_decode7_bootstrap
+    index: 48
+    chiplet: 2
+    gpu_binary: build/gpu_decode7_bootstrap_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode7_bootstrap"
+    transfer_bytes: 0
+    depends_on: [gpu_decode6_bootstrap, gpu_decode6_decoder_g0, gpu_decode6_decoder_g1, gpu_decode6_decoder_g2, gpu_decode6_decoder_g3, gpu_decode6_lm_head]
+
+  - id: gpu_decode7_decoder_g0
+    index: 49
+    chiplet: 2
+    gpu_binary: build/gpu_decode7_decoder_g0_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode7_decoder_g0"
+    transfer_bytes: 0
+    depends_on: [gpu_decode6_bootstrap, gpu_decode6_decoder_g0, gpu_decode6_decoder_g1, gpu_decode6_decoder_g2, gpu_decode6_decoder_g3, gpu_decode6_lm_head]
+
+  - id: gpu_decode7_decoder_g1
+    index: 50
+    chiplet: 2
+    gpu_binary: build/gpu_decode7_decoder_g1_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode7_decoder_g1"
+    transfer_bytes: 0
+    depends_on: [gpu_decode6_bootstrap, gpu_decode6_decoder_g0, gpu_decode6_decoder_g1, gpu_decode6_decoder_g2, gpu_decode6_decoder_g3, gpu_decode6_lm_head]
+
+  - id: gpu_decode7_decoder_g2
+    index: 51
+    chiplet: 2
+    gpu_binary: build/gpu_decode7_decoder_g2_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode7_decoder_g2"
+    transfer_bytes: 0
+    depends_on: [gpu_decode6_bootstrap, gpu_decode6_decoder_g0, gpu_decode6_decoder_g1, gpu_decode6_decoder_g2, gpu_decode6_decoder_g3, gpu_decode6_lm_head]
+
+  - id: gpu_decode7_decoder_g3
+    index: 52
+    chiplet: 2
+    gpu_binary: build/gpu_decode7_decoder_g3_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode7_decoder_g3"
+    transfer_bytes: 0
+    depends_on: [gpu_decode6_bootstrap, gpu_decode6_decoder_g0, gpu_decode6_decoder_g1, gpu_decode6_decoder_g2, gpu_decode6_decoder_g3, gpu_decode6_lm_head]
+
+  # Final D2H: generated_ids for processor.decode, 8 int64 tokens.
+
+  - id: gpu_decode7_lm_head
+    index: 53
+    chiplet: 2
+    gpu_binary: build/gpu_decode7_lm_head_gpu
+    gpu_workdir: build
+    gpu_args: "--stage gpu_decode7_lm_head"
+    transfer_bytes: 128
+    depends_on: [gpu_decode6_bootstrap, gpu_decode6_decoder_g0, gpu_decode6_decoder_g1, gpu_decode6_decoder_g2, gpu_decode6_decoder_g3, gpu_decode6_lm_head]
+
+  - id: cpu_action_detokenize
+    index: 54
+    chiplet: 1
+    src: cpu/4.cpp
+    transfer_bytes: 0
+    depends_on: [gpu_decode7_bootstrap, gpu_decode7_decoder_g0, gpu_decode7_decoder_g1, gpu_decode7_decoder_g2, gpu_decode7_decoder_g3, gpu_decode7_lm_head]

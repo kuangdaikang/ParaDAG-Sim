@@ -1,0 +1,668 @@
+diff --git a/configs/example/arm/orin_start_se.py b/configs/example/arm/orin_start_se.py
+new file mode 100644
+index 0000000..3b6a9a0
+--- /dev/null
++++ b/configs/example/arm/orin_start_se.py
+@@ -0,0 +1,445 @@
++#!/usr/bin/env python3
++# Copyright (c) 2016-2017, 2022-2024 Arm Limited
++# All rights reserved.
++#
++# Redistribution and use in source and binary forms, with or without
++# modification, are permitted provided that the following conditions are
++# met: redistributions of source code must retain the above copyright
++# notice, this list of conditions and the following disclaimer;
++# redistributions in binary form must reproduce the above copyright
++# notice, this list of conditions and the following disclaimer in the
++# documentation and/or other materials provided with the distribution;
++# neither the name of the copyright holders nor the names of its
++# contributors may be used to endorse or promote products derived from
++# this software without specific prior written permission.
++#
++# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
++# A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
++# OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
++# SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
++# LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++# THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++
++"""
++starter_se.py adapted for NVIDIA Jetson Orin (Cortex-A78AE)
++
++Corrected Orin Specs based on lscpu:
++- CPU: 12x Cortex-A78AE (ARM v8.2-A), 3 clusters of 4 cores
++- Frequency: 2.2 GHz (max), 115 MHz (min)
++- L1I: 64KB, 4-way per core (768KB total / 12)
++- L1D: 64KB, 4-way per core (768KB total / 12)  
++- L2: 256KB per core (3MB total / 12) [private per core]
++- L3 (LLC): 2MB per cluster (6MB total / 3) [shared in cluster]
++- Memory: LPDDR5-6400, 4-channel, 256-bit, ~204 GB/s
++
++Note: gem5 models 2-level cache (L1->L2), so we map Orin's L3 (2MB) 
++to gem5's L2 to approximate the LLC behavior.
++
++Usage example:
++  ./starter_se_orin.py --cpu=orin --cpu-freq=2.2GHz --num-cores=1 \
++      --l1d-size=64kB --l1i-size=64kB --l2-size=2MB \
++      --mem-type=LPDDR5_6400_1x16_BG_BL32 --mem-channels=4 \
++      --mem-clock=3.2GHz --mem-size=8GiB your_program
++"""
++
++import argparse
++import os
++import shlex
++import sys
++
++import m5
++from m5.objects import *
++from m5.util import addToPath
++
++m5.util.addToPath("../..")
++
++import devices
++from common import (
++    MemConfig,
++    ObjectList,
++)
++from common.cores.arm import (
++    HPI,
++    O3_ARM_v7a,
++)
++
++# Pre-defined CPU configurations
++cpu_types = {
++    "atomic": (AtomicSimpleCPU, None, None, None),
++    "minor": (MinorCPU, devices.L1I, devices.L1D, devices.L2),
++    "hpi": (HPI.HPI, HPI.HPI_ICache, HPI.HPI_DCache, HPI.HPI_L2),
++    "o3": (
++        O3_ARM_v7a.O3_ARM_v7a_3,
++        O3_ARM_v7a.O3_ARM_v7a_ICache,
++        O3_ARM_v7a.O3_ARM_v7a_DCache,
++        O3_ARM_v7a.O3_ARM_v7aL2,
++    ),
++    # Orin-optimized: Cortex-A78AE configuration
++    "orin": (
++        O3_ARM_v7a.O3_ARM_v7a_3,
++        O3_ARM_v7a.O3_ARM_v7a_ICache,
++        O3_ARM_v7a.O3_ARM_v7a_DCache,
++        O3_ARM_v7a.O3_ARM_v7aL2,
++    ),
++}
++
++
++def get_processes(cmd):
++    """Interprets commands to run and returns a list of processes"""
++    cwd = os.getcwd()
++    multiprocesses = []
++    for idx, c in enumerate(cmd):
++        argv = shlex.split(c)
++        process = Process(pid=100 + idx, cwd=cwd, cmd=argv, executable=argv[0])
++        process.gid = os.getgid()
++        print("info: %d. command and arguments: %s" % (idx + 1, process.cmd))
++        multiprocesses.append(process)
++    return multiprocesses
++
++
++def configure_a78ae_cpu(cpu):
++    """
++    Configure CPU parameters to match Cortex-A78AE characteristics.
++    A78AE is a mid-range out-of-order core:
++    - 4-wide decode/rename/issue
++    - 128-entry ROB
++    - 4-cycle L1 latency
++    """
++    # Core microarchitecture
++    if hasattr(cpu, 'numROBEntries'):
++        cpu.numROBEntries = 128
++    
++    if hasattr(cpu, 'numIQEntries'):
++        cpu.numIQEntries = 48
++    
++    if hasattr(cpu, 'numPhysIntRegs'):
++        cpu.numPhysIntRegs = 128
++    if hasattr(cpu, 'numPhysFloatRegs'):
++        cpu.numPhysFloatRegs = 128
++    
++    # Frontend: branch predictor (robust to gem5 version differences)
++    if hasattr(cpu, 'branchPred') and cpu.branchPred is not None:
++        bp = cpu.branchPred
++
++        # gem5 25.x: nested BTB object
++        if hasattr(bp, 'btb') and bp.btb is not None and hasattr(bp.btb, 'numEntries'):
++            bp.btb.numEntries = 4096
++        elif hasattr(bp, 'BTBEntries'):
++            bp.BTBEntries = 4096
++
++        # Conditional predictor
++        cond = getattr(bp, 'conditionalBranchPred', None)
++        if cond is not None:
++            if hasattr(cond, 'localPredictorSize'):
++                cond.localPredictorSize = 2048
++            if hasattr(cond, 'globalPredictorSize'):
++                cond.globalPredictorSize = 4096
++            if hasattr(cond, 'choicePredictorSize'):
++                cond.choicePredictorSize = 2048
++        else:
++            if hasattr(bp, 'localPredictorSize'):
++                bp.localPredictorSize = 2048
++            if hasattr(bp, 'globalPredictorSize'):
++                bp.globalPredictorSize = 4096
++            if hasattr(bp, 'choicePredictorSize'):
++                bp.choicePredictorSize = 2048
++    
++    # LSU
++    if hasattr(cpu, 'LQEntries'):
++        cpu.LQEntries = 22
++    if hasattr(cpu, 'SQEntries'):
++        cpu.SQEntries = 16
++    
++    # Pipeline width: A78 is 4-wide
++    if hasattr(cpu, 'fetchWidth'):
++        cpu.fetchWidth = 4
++    if hasattr(cpu, 'decodeWidth'):
++        cpu.decodeWidth = 4
++    if hasattr(cpu, 'renameWidth'):
++        cpu.renameWidth = 4
++    if hasattr(cpu, 'issueWidth'):
++        cpu.issueWidth = 4
++    if hasattr(cpu, 'wbWidth'):
++        cpu.wbWidth = 4
++    # Align commit (retire) width with the 4-wide pipeline; O3_ARM_v7a defaults to 8.
++    if hasattr(cpu, 'commitWidth'):
++        cpu.commitWidth = 4
++    
++    # Cache latencies
++    if hasattr(cpu, 'dcache'):
++        cpu.dcache.hit_latency = 4
++        cpu.dcache.response_latency = 4
++    if hasattr(cpu, 'icache'):
++        cpu.icache.hit_latency = 4
++        cpu.icache.response_latency = 4
++
++
++def create(args):
++    """Create and configure the system object optimized for Orin A78AE."""
++    cpu_class = cpu_types[args.cpu][0]
++    mem_mode = cpu_class.memory_mode()
++    want_caches = True if mem_mode == "timing" else False
++
++    # Create system
++    system = devices.SimpleSeSystem(mem_mode=mem_mode)
++    
++    # CRITICAL FIX 1: Set system clock BEFORE creating cluster or membus
++    # This ensures membus and all system components use 2.2GHz, not 1GHz
++    system.clk_domain.clock = args.cpu_freq
++
++    # Create CPU cluster (uses system.clk_domain as reference)
++    system.cpu_cluster = devices.ArmCpuCluster(
++        system,
++        args.num_cores,
++        args.cpu_freq,
++        "1.2V",
++        *cpu_types[args.cpu],
++        tarmac_gen=args.tarmac_gen,
++        tarmac_dest=args.tarmac_dest,
++    )
++
++    # Configure A78AE-specific CPU parameters
++    if args.cpu == "orin":
++        for cpu in system.cpu_cluster.cpus:
++            configure_a78ae_cpu(cpu)
++
++    # CRITICAL FIX 2: Configure Caches with CORRECT ORDER (assoc BEFORE size)
++    # This prevents "numSets is not power of 2" error
++    if want_caches:
++        for i, cpu in enumerate(system.cpu_cluster.cpus):
++            # L1 Data Cache: MUST set assoc BEFORE size!
++            if hasattr(cpu, 'dcache') and cpu.dcache is not None:
++                # Ensure block size is 64 bytes first
++                if hasattr(cpu.dcache, 'block_size'):
++                    cpu.dcache.block_size = 64
++                
++                cpu.dcache.assoc = args.l1d_assoc      # 1. Set associativity FIRST
++                cpu.dcache.size = args.l1d_size         # 2. Then set size
++                cpu.dcache.tag_latency = 2
++                cpu.dcache.data_latency = 2
++                cpu.dcache.response_latency = 4
++                
++            # L1 Instruction Cache: MUST set assoc BEFORE size!
++            if hasattr(cpu, 'icache') and cpu.icache is not None:
++                if hasattr(cpu.icache, 'block_size'):
++                    cpu.icache.block_size = 64
++                    
++                cpu.icache.assoc = args.l1i_assoc      # 1. Set associativity FIRST
++                cpu.icache.size = args.l1i_size         # 2. Then set size
++                cpu.icache.tag_latency = 2
++                cpu.icache.data_latency = 2
++                cpu.icache.response_latency = 4
++                
++        # L2 Cache (Orin's L3 LLC): MUST set assoc BEFORE size!
++        if hasattr(system.cpu_cluster, 'l2cache') and system.cpu_cluster.l2cache is not None:
++            l2 = system.cpu_cluster.l2cache
++            
++            if hasattr(l2, 'block_size'):
++                l2.block_size = 64
++                
++            l2.assoc = args.l2_assoc                   # 1. Set associativity FIRST
++            l2.size = args.l2_size                      # 2. Then set size
++            l2.tag_latency = 8
++            l2.data_latency = 8
++            l2.response_latency = 12
++            
++            if hasattr(l2, 'writeback_clean'):
++                l2.writeback_clean = False
++
++    # Add caches to system (connects L1/L2/membus)
++    system.addCaches(want_caches, last_cache_level=2)
++
++    # Memory configuration
++    system.mem_ranges = [AddrRange(start=0, size=args.mem_size)]
++    
++    # Configure memory
++    MemConfig.config_mem(args, system)
++    
++    # Set memory controller clock (LPDDR5-6400: 3.2GHz)
++    if args.mem_clock:
++    # 创建独立的内存时钟域
++        mem_clk_domain = SrcClockDomain(
++            clock=args.mem_clock,
++            voltage_domain=system.voltage_domain
++        )
++        for mem_ctrl in system.mem_ctrls:
++            mem_ctrl.clk_domain = mem_clk_domain
++    
++    # Connect system
++    system.connect()
++
++    # Setup processes
++    #
++    # Two scheduling modes are supported:
++    #   1. One process per core (classic SE): len(processes) == num_cores.
++    #      Each command is mapped to a distinct CPU.
++    #   2. One multi-threaded process across all cores: len(processes) == 1
++    #      and num_cores >= 1. The same Process is bound to every CPU; gem5 SE
++    #      then routes pthread/clone-created thread contexts onto the spare
++    #      cores. This matches the "benchmark binary self-parallelizes via
++    #      std::thread" assumption used by the chiplet simulation framework.
++    processes = get_processes(args.commands_to_run)
++    num_cores = len(system.cpu_cluster.cpus)
++    if len(processes) == num_cores:
++        per_core_workloads = processes
++    elif len(processes) == 1 and num_cores >= 1:
++        # Reuse the same Process object for every CPU. SE-mode threading lets
++        # additional thread contexts run on the otherwise-idle cores when the
++        # binary spawns std::thread / pthread workers internally.
++        per_core_workloads = [processes[0]] * num_cores
++        print("info: binding 1 multi-threaded process onto %d CPUs" % num_cores)
++    else:
++        print("Error: Cannot map %d command(s) onto %d CPU(s)" %
++              (len(processes), num_cores))
++        sys.exit(1)
++
++    system.workload = SEWorkload.init_compatible(processes[0].executable)
++
++    for cpu, workload in zip(system.cpu_cluster.cpus, per_core_workloads):
++        cpu.workload = workload
++
++    return system
++
++
++def main():
++    parser = argparse.ArgumentParser(
++        description="gem5 starter script for NVIDIA Jetson Orin (Cortex-A78AE)",
++        epilog=__doc__,
++        formatter_class=argparse.RawDescriptionHelpFormatter
++    )
++
++    parser.add_argument(
++        "commands_to_run",
++        metavar="command(s)",
++        nargs="*",
++        help="Command(s) to run",
++    )
++    parser.add_argument(
++        "--cpu",
++        type=str,
++        choices=list(cpu_types.keys()),
++        default="orin",
++        help="CPU model (orin=Cortex-A78AE optimized)",
++    )
++    parser.add_argument(
++        "--cpu-freq", 
++        type=str, 
++        default="2.2GHz",
++        help="CPU clock frequency (Orin A78AE: 2.2GHz)"
++    )
++    parser.add_argument(
++        "--num-cores", 
++        type=int, 
++        default=1,
++        help="Number of CPU cores"
++    )
++    
++    # Cache configuration
++    parser.add_argument(
++        "--l1d-size",
++        type=str,
++        default="64kB",
++        help="L1 data cache size (A78AE: 64kB)"
++    )
++    parser.add_argument(
++        "--l1d-assoc",
++        type=int,
++        default=4,
++        help="L1 data cache associativity"
++    )
++    parser.add_argument(
++        "--l1i-size",
++        type=str,
++        default="64kB",
++        help="L1 instruction cache size"
++    )
++    parser.add_argument(
++        "--l1i-assoc",
++        type=int,
++        default=4,
++        help="L1 instruction cache associativity"
++    )
++    parser.add_argument(
++        "--l2-size",
++        type=str,
++        default="2MB",
++        help="L2 cache size (Orin's L3: 2MB)"
++    )
++    parser.add_argument(
++        "--l2-assoc",
++        type=int,
++        default=16,
++        help="L2 cache associativity"
++    )
++    
++    # Memory configuration
++    parser.add_argument(
++        "--mem-type",
++        default="LPDDR5_6400_1x16_BG_BL32",
++        choices=ObjectList.mem_list.get_names(),
++        help="Memory type",
++    )
++    parser.add_argument(
++        "--mem-channels", 
++        type=int, 
++        default=4,
++        help="Number of memory channels"
++    )
++    parser.add_argument(
++        "--mem-ranks",
++        type=int,
++        default=1,
++        help="Number of memory ranks per channel"
++    )
++    parser.add_argument(
++        "--mem-size",
++        action="store",
++        type=str,
++        default="8GiB",
++        help="Physical memory size"
++    )
++    parser.add_argument(
++        "--mem-clock",
++        type=str,
++        default="3.2GHz",
++        help="Memory controller clock (3.2GHz for LPDDR5-6400)"
++    )
++    
++    # Debug options
++    parser.add_argument(
++        "--tarmac-gen",
++        action="store_true",
++        help="Write a Tarmac trace.",
++    )
++    parser.add_argument(
++        "--tarmac-dest",
++        choices=TarmacDump.vals,
++        default="stdoutput",
++        help="Destination for Tarmac trace.",
++    )
++    parser.add_argument(
++        "-P",
++        "--param",
++        action="append",
++        default=[],
++        help="Set SimObject parameters.",
++    )
++
++    args = parser.parse_args()
++
++    root = Root(full_system=False)
++    root.system = create(args)
++    root.apply_config(args.param)
++
++    m5.instantiate()
++    event = m5.simulate()
++    print(f"{event.getCause()} ({event.getCode()}) @ {m5.curTick()}")
++
++
++if __name__ == "__m5_main__":
++    main()
+\ No newline at end of file
+diff --git a/configs/example/riscv/occamy_start_se.py b/configs/example/riscv/occamy_start_se.py
+new file mode 100644
+index 0000000..1dd3dca
+--- /dev/null
++++ b/configs/example/riscv/occamy_start_se.py
+@@ -0,0 +1,210 @@
++#!/usr/bin/env python3
++"""gem5 syscall-emulation starter for Occamy-style dual-chiplet RISC-V compute tiles.
++
++Mirrors ``orin_start_se.py`` for ParaDAG-Sim bridge compatibility:
++
++- Timing **Minor** in-order CPU per core (``occamy`` profile).  Stock gem5
++  RISC-V O3 hits TimeBuffer asserts on 24-core SPMD sparse-memory workloads.
++- **Mode 1 (Occamy SPMD):** ``N`` shard binaries map to ``N`` CPUs
++  (``len(commands)==num_cores``), matching ``orin_start_se.py``'s per-core
++  process binding.
++- **Mode 2 (pthread):** one multi-threaded binary on every CPU (Orin/qwen on
++  ARM).  Stock gem5 RISC-V pthread is unstable at high core counts.
++- ``createThreads()`` during CPU bring-up (``ArmCpuCluster`` pattern); workloads
++  bind afterwards without a second ``createThreads()`` call.
++
++Occamy reference (Scheffler et al., IEEE JSSC 2025):
++- Compute clock: 1 GHz
++- Per-chiplet HBM2E: 16 GiB, ~381-409 GB/s peak
++- Wide D2D between chiplets is modeled by ParaDAG-Sim/PopNet, not here.
++
++Usage example:
++  ./build/ALL/gem5.opt configs/example/riscv/occamy_start_se.py \\
++      --cpu=occamy --cpu-freq=1GHz --num-cores=24 \\
++      --mem-type=HBM_2000_4H_1x64 --mem-channels=8 --mem-size=16GiB \\
++      --mem-clock=2GHz /path/to/riscv_binary
++"""
++
++import argparse
++import os
++import shlex
++import sys
++
++import m5
++from m5.objects import *
++from m5.util import addToPath
++
++m5.util.addToPath("../..")
++
++from common import MemConfig, ObjectList
++from common.CacheConfig import _get_cache_opts
++from common.Caches import L1_DCache, L1_ICache, L2Cache, PageTableWalkerCache
++
++
++cpu_types = {
++    "atomic": RiscvAtomicSimpleCPU,
++    "minor": RiscvMinorCPU,
++    "o3": RiscvO3CPU,
++    # Occamy: timing Minor proxy (stable for 24-core RISC-V SPMD; use --cpu=o3
++    # only for small-core debugging).
++    "occamy": RiscvMinorCPU,
++}
++
++
++def get_processes(cmd):
++    cwd = os.getcwd()
++    processes = []
++    for idx, c in enumerate(cmd):
++        argv = shlex.split(c)
++        process = Process(pid=100 + idx, cwd=cwd, cmd=argv, executable=argv[0])
++        process.gid = os.getgid()
++        print("info: %d. command and arguments: %s" % (idx + 1, process.cmd))
++        processes.append(process)
++    return processes
++
++
++def configure_occamy_o3(cpu):
++    """Tune RISC-V O3 to a modest wide-issue cluster proxy (commitWidth=2)."""
++    if hasattr(cpu, "numROBEntries"):
++        cpu.numROBEntries = 64
++    if hasattr(cpu, "numIQEntries"):
++        cpu.numIQEntries = 32
++    if hasattr(cpu, "fetchWidth"):
++        cpu.fetchWidth = 2
++    if hasattr(cpu, "decodeWidth"):
++        cpu.decodeWidth = 2
++    if hasattr(cpu, "renameWidth"):
++        cpu.renameWidth = 2
++    if hasattr(cpu, "issueWidth"):
++        cpu.issueWidth = 2
++    if hasattr(cpu, "wbWidth"):
++        cpu.wbWidth = 2
++    if hasattr(cpu, "commitWidth"):
++        cpu.commitWidth = 2
++
++
++def create(args):
++    cpu_class = cpu_types[args.cpu]
++    mem_mode = cpu_class.memory_mode()
++    want_caches = mem_mode == "timing"
++    processes = get_processes(args.commands_to_run)
++    num_cores = max(1, args.num_cores)
++
++    system = System()
++    system.clk_domain = SrcClockDomain(
++        clock=args.cpu_freq, voltage_domain=VoltageDomain(voltage="1.0V")
++    )
++    system.mem_mode = mem_mode
++    system.mem_ranges = [AddrRange(start=0, size=args.mem_size)]
++
++    system.cpu = [
++        cpu_class(cpu_id=i, clk_domain=system.clk_domain) for i in range(num_cores)
++    ]
++
++    if want_caches:
++        system.membus = SystemXBar()
++
++        system.l2 = L2Cache(
++            clk_domain=system.clk_domain, **_get_cache_opts("l2", args)
++        )
++        system.tol2bus = L2XBar(clk_domain=system.clk_domain)
++        system.l2.cpu_side = system.tol2bus.mem_side_ports
++        system.l2.mem_side = system.membus.cpu_side_ports
++
++        for cpu in system.cpu:
++            if args.cpu == "o3":
++                configure_occamy_o3(cpu)
++            icache = L1_ICache(**_get_cache_opts("l1i", args))
++            dcache = L1_DCache(**_get_cache_opts("l1d", args))
++            iwalkcache = PageTableWalkerCache()
++            dwalkcache = PageTableWalkerCache()
++            cpu.addPrivateSplitL1Caches(icache, dcache, iwalkcache, dwalkcache)
++            cpu.createInterruptController()
++            # ArmCpuCluster.generate_cpus calls createThreads before workload bind.
++            cpu.createThreads()
++            cpu.connectAllPorts(
++                system.tol2bus.cpu_side_ports,
++                system.membus.cpu_side_ports,
++                system.membus.mem_side_ports,
++            )
++    else:
++        system.membus = SystemXBar()
++        for cpu in system.cpu:
++            cpu.icache_port = system.membus.cpu_side_ports
++            cpu.dcache_port = system.membus.cpu_side_ports
++            cpu.createInterruptController()
++            cpu.createThreads()
++
++    system.system_port = system.membus.cpu_side_ports
++    MemConfig.config_mem(args, system)
++
++    if args.mem_clock:
++        mem_clk_domain = SrcClockDomain(
++            clock=args.mem_clock,
++            voltage_domain=system.clk_domain.voltage_domain,
++        )
++        for mem_ctrl in system.mem_ctrls:
++            mem_ctrl.clk_domain = mem_clk_domain
++
++    # Two scheduling modes (same as orin_start_se.py):
++    #   1. One process per core: len(processes) == num_cores.
++    #   2. One multi-threaded process across all cores: len(processes) == 1.
++    if len(processes) == num_cores:
++        per_core_workloads = processes
++    elif len(processes) == 1 and num_cores >= 1:
++        per_core_workloads = [processes[0]] * num_cores
++        print(
++            "info: binding 1 multi-threaded process onto %d CPUs" % num_cores
++        )
++    else:
++        print(
++            "Error: Cannot map %d command(s) onto %d CPU(s)"
++            % (len(processes), num_cores)
++        )
++        sys.exit(1)
++
++    system.workload = SEWorkload.init_compatible(processes[0].executable)
++    for cpu, workload in zip(system.cpu, per_core_workloads):
++        cpu.workload = workload
++
++    return system
++
++
++def main():
++    parser = argparse.ArgumentParser(
++        description="gem5 SE starter for Occamy-style RISC-V compute chiplets",
++        epilog=__doc__,
++        formatter_class=argparse.RawDescriptionHelpFormatter,
++    )
++    parser.add_argument("commands_to_run", metavar="command(s)", nargs="*", help="Command(s) to run")
++    parser.add_argument("--cpu", type=str, choices=list(cpu_types.keys()), default="occamy")
++    parser.add_argument("--cpu-freq", type=str, default="1GHz")
++    parser.add_argument("--num-cores", type=int, default=24)
++    parser.add_argument("--l1d-size", type=str, default="32kB")
++    parser.add_argument("--l1i-size", type=str, default="32kB")
++    parser.add_argument("--l1d-assoc", type=int, default=4)
++    parser.add_argument("--l1i-assoc", type=int, default=4)
++    parser.add_argument("--l2-size", type=str, default="512kB")
++    parser.add_argument("--l2-assoc", type=int, default=8)
++    parser.add_argument(
++        "--mem-type",
++        default="HBM_2000_4H_1x64",
++        choices=ObjectList.mem_list.get_names(),
++    )
++    parser.add_argument("--mem-channels", type=int, default=8)
++    parser.add_argument("--mem-ranks", type=int, default=1)
++    parser.add_argument("--mem-size", type=str, default="16GiB")
++    parser.add_argument("--mem-clock", type=str, default="2GHz")
++    parser.add_argument("-P", "--param", action="append", default=[])
++
++    args = parser.parse_args()
++    root = Root(full_system=False)
++    root.system = create(args)
++    root.apply_config(args.param)
++    m5.instantiate()
++    event = m5.simulate()
++    print(f"{event.getCause()} ({event.getCode()}) @ {m5.curTick()}")
++
++
++if __name__ == "__m5_main__":
++    main()

@@ -1,0 +1,68 @@
+# Prerequisites
+*.d
+
+# Compiled Object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Linker files
+*.ilk
+
+# Debugger Files
+*.pdb
+
+# Compiled Dynamic libraries
+*.so
+*.dylib
+*.dll
+
+# Fortran module files
+*.mod
+*.smod
+
+# Compiled Static libraries
+*.lai
+*.la
+*.a
+*.lib
+
+# Executables
+*.exe
+*.out
+*.app
+
+# debug information files
+*.dwo
+
+
+build/
+model/
+scp.sh
+popnet_work/
+
+# Rebuildable framework, benchmark and Python outputs
+build_*/
+**/__pycache__/
+*.pyc
+pacCountInfo.txt
+_ctp_*
+
+# Benchmark sources and data: keep only the four deployment workloads.
+/benchmark/*
+!/benchmark/openvla_7b/
+!/benchmark/qwen2_5_0_5b/
+!/benchmark/qwen2_5_3b/
+!/benchmark/shvit_s1/
+
+# Keep the corresponding on-device implementations and measurements.
+/benchmark_orin/*
+
+# Other benchmark results and power-calibration artifacts stay local.
+/outputs/
+/power-ubench/

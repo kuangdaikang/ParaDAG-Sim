@@ -1,0 +1,20 @@
+[submodule "backend/gem5"]
+	path = backend/gem5
+	url = https://github.com/gem5/gem5.git
+	shallow = true
+	ignore = dirty
+[submodule "backend/gpgpu-sim_distribution"]
+	path = backend/gpgpu-sim_distribution
+	url = https://github.com/gpgpu-sim/gpgpu-sim_distribution.git
+	shallow = true
+	ignore = dirty
+[submodule "backend/SCALE-Sim"]
+	path = backend/SCALE-Sim
+	url = https://github.com/scalesim-project/SCALE-Sim.git
+	shallow = true
+	ignore = dirty
+[submodule "backend/popnet_chiplet"]
+	path = backend/popnet_chiplet
+	url = https://github.com/baikeina/popnet_chiplet.git
+	shallow = true
+	ignore = dirty
