@@ -1,15 +1,15 @@
 # ParaDAG-Sim 调用的仿真器
 
-本目录当前保留四个仿真器。CPU 时序仿真的可用后端为 gem5，运行容器为 `dafa1307cc37`（`orin_env`，挂载 `/workspace`），默认 `python` 和 `python3` 均为 Python 3。
+本目录当前保留四个仿真器。
 
 | 仿真器目录 | ParaDAG 用途 | 运行入口 |
 | --- | --- | --- |
-| `gem5/` | Orin ARM 与 Occamy RISC-V CPU stage | `build/ALL/gem5.opt` |
+| `gem5/` | CPU stage | `build/ALL/gem5.opt` |
 | `gpgpu-sim_distribution/` | GPU stage | `lib/gcc-13.3.0/cuda-12080/release/libcudart.so` |
 | `SCALE-Sim/` | DNN stage | 本地 Python 源码 |
 | `popnet_chiplet/` | 跨芯粒互连 | `build/popnet` |
 
-Bridge 位于 `../src/bridge_scripts/`，默认从项目内 `backend/` 解析模型路径。四个模型使用 Git submodule 管理，主仓库只记录上游版本和 `patches/` 中的本地修改，不直接提交整份模型源码。来源版本见 `manifest.json`；`copied_from` 和 `source_status` 仅记录历史来源，不是当前运行路径或状态。官方 LEGOSim 使用自身目录与原容器中的独立模型，日常 ParaDAG 验证只涉及 `orin_env`。
+Bridge 位于 `../src/bridge_scripts/`，默认从项目内 `backend/` 解析模型路径。四个模型使用 Git submodule 管理，主仓库只记录上游版本和 `patches/` 中的本地修改，不直接提交整份模型源码。来源版本见 `manifest.json`。
 
 ## 下载和应用本地修改
 
@@ -37,7 +37,7 @@ SCALE-Sim 的可选 Ramulator 子模块不属于当前运行依赖，因此这�
 
 ## 构建
 
-补丁脚本不编译模型。当前工作区已有的构建产物会保留；新克隆的工作区需要在 `orin_env` 中按各模型的说明安装依赖并构建：
+补丁脚本不编译模型。当前工作区已有的构建产物会保留；新克隆的工作区需要按各模型的说明安装依赖并构建：
 
 ```bash
 scons -C backend/gem5 build/ALL/gem5.opt -j8
@@ -46,16 +46,4 @@ cmake -S backend/popnet_chiplet -B backend/popnet_chiplet/build
 cmake --build backend/popnet_chiplet/build -j8
 ```
 
-SCALE-Sim 直接使用 Python 源码。模型构建完成后，再构建并运行 ParaDAG-Sim；现有 benchmark 输入保持原样。
-
-## Sniper 清理范围
-
-已删除 `snipersim/`（包括其中的 Pin、XED 和 Python kit）、Sniper bridge、Python 2 安装脚本，以及容器中的 `/opt/paradag-python2`。其他模型和通用依赖保留。
-
-按用户要求，现有 benchmark 的配置、源码、二进制和历史结果均未迁移或重配。`benchmark/legosim_*` 中原有的 Sniper 配置仍作为历史实验输入保留，当前已没有对应的运行后端，不能视为 gem5 benchmark。
-
-MLP 的 JSON 和 Transformer 的 LibTorch 仍保存在各自 benchmark 的 `third_party/` 中；它们属于保留的 benchmark 内容。
-
-## 验证与历史记录
-
-本次清理、依赖检查、benchmark 输入指纹与 gem5/GPU/DNN/PopNet 联调结果见 `../outputs/sniper-removal/verification.json`。旧 `outputs/migration-smoke/`、`outputs/backend-scope-check/`、`outputs/backend-independence/` 和 `outputs/sniper-python2-check/` 保留为历史记录，不代表当前仍安装了 Sniper 或 Python 2。
+SCALE-Sim 直接使用 Python 源码。模型构建完成后，再构建并运行 ParaDAG-Sim。
