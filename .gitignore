@@ -71,3 +71,13 @@ _ctp_*
 # Other benchmark results and power-calibration artifacts stay local.
 /outputs/
 /power-ubench/
+
+# Keep experiment drivers and benchmark generators local.
+/scripts/dse/
+/scripts/generate_occamy_gcn_benchmarks.py
+/scripts/generate_realistic_gpu_stages.py
+/scripts/run_dse_experiments.py
+/scripts/run_dse_parallel.sh
+/scripts/run_legosim_benchmark.sh
+/scripts/run_validation_benchmarks.py
+/scripts/summarize_dse_results.py
