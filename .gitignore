@@ -52,32 +52,3 @@ build_*/
 *.pyc
 pacCountInfo.txt
 _ctp_*
-
-# Four deployment workloads and their shared CUDA kernels.
-/benchmark/*
-!/benchmark/gpu_sim/
-/benchmark/gpu_sim/*
-!/benchmark/gpu_sim/*.cuh
-!/benchmark/gpu_sim/README.md
-!/benchmark/gpu_sim/generated_manifest.json
-!/benchmark/openvla_7b/
-!/benchmark/qwen2_5_0_5b/
-!/benchmark/qwen2_5_3b/
-!/benchmark/shvit_s1/
-
-# Keep the corresponding on-device implementations and measurements.
-/benchmark_orin/*
-
-# Other benchmark results and power-calibration artifacts stay local.
-/outputs/
-/power-ubench/
-
-# Keep experiment drivers and benchmark generators local.
-/scripts/dse/
-/scripts/generate_occamy_gcn_benchmarks.py
-/scripts/generate_realistic_gpu_stages.py
-/scripts/run_dse_experiments.py
-/scripts/run_dse_parallel.sh
-/scripts/run_legosim_benchmark.sh
-/scripts/run_validation_benchmarks.py
-/scripts/summarize_dse_results.py
